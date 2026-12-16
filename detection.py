@@ -403,20 +403,35 @@ EVENTS_NOTE = ("A · LSTM, B · TCN and C · Transformer: how many of the event'
 
 
 def show_accuracy(res, op, forecasts):
+    """Forecast error on the normal test windows (MAE, and RMSE, which
+    weighs large misses more), the thresholds, and the chosen settings."""
     mae, limits = res["mae"], res["thresholds"]
+    rows = list(SENSORS)
     accuracy = pd.DataFrame({"Sensor": SENSORS})
+    names = {m: f"{m} · {MODELS[m]}" for m in res["models"]} | {"Persistence": "Persistence (reference)"}
+    help_text = {}
+    for measure in ("MAE", "RMSE"):
+        for model, tag in [(m, m[-1]) for m in res["models"]] + [("Persistence", "pers.")]:
+            column = f"{measure} {tag}"
+            accuracy[column] = mae.loc[rows, f"{measure} {model}"].to_numpy()
+            help_text[column] = f"{measure} of {names[model]} on the normal test windows"
     for model in res["models"]:
-        accuracy[f"MAE {model[-1]} · {MODELS[model]}"] = mae.loc[list(SENSORS), f"MAE {model}"].to_numpy()
-    accuracy["MAE persistence"] = mae.loc[list(SENSORS), "MAE Persistence"].to_numpy()
-    for model in res["models"]:
-        accuracy[f"Threshold {model[-1]}"] = limits.loc[list(SENSORS), model].to_numpy()
-    st.dataframe(accuracy, hide_index=True, width="stretch",
-                 column_config={c: st.column_config.NumberColumn(format="%.4g")
+        column = f"Threshold {model[-1]}"
+        accuracy[column] = limits.loc[rows, model].to_numpy()
+        help_text[column] = f"99.9th percentile of {names[model]}'s normal test segment scores"
+    st.dataframe(accuracy, hide_index=True, width="stretch", height=35 * (len(accuracy) + 1) + 3,
+                 column_config={c: st.column_config.NumberColumn(format="%.4g", help=help_text[c])
                                 for c in accuracy.columns if c != "Sensor"})
     n_normal = len(forecasts["normal_observed"])
-    st.caption(f"Mean absolute error on the {n_normal} normal test windows of {op}, in each sensor's own "
-               "units (temperatures in °C). Persistence repeats the last reading and is a reference "
-               f"only. With {n_normal} normal test segments, the 99.9th percentile is in practice the "
+    ratio = {m: float((mae.loc[rows, f"RMSE {m}"] / mae.loc[rows, "RMSE Persistence"]).mean())
+             for m in res["models"]}
+    st.caption(f"Forecast error on the {n_normal} normal test windows of {op}, in each sensor's own units "
+               "(temperatures in °C). MAE is the mean absolute error; RMSE, the root mean squared error, "
+               "weighs large misses more, so RMSE well above MAE means a few big errors. A, B and C are "
+               "the models; persistence repeats the last reading and is a reference only. RMSE relative "
+               "to persistence, averaged over the sensors: "
+               + ", ".join(f"{m[-1]} {v:.2f}" for m, v in ratio.items()) + " (below 1 is better). "
+               f"With {n_normal} normal test segments, the 99.9th percentile threshold is in practice the "
                "largest normal score.")
     settings = res["settings"]
     cols = st.columns(len(res["models"]))

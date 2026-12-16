@@ -253,7 +253,7 @@ with bar[5].popover("More", icon=":material/menu:", width="stretch",
     for label, icon, name in (("How to read this page", ":material/help:", "help"),
                               ("Plant diagram", ":material/account_tree:", "plant"),
                               ("Events caught, per event", ":material/table_rows:", "events"),
-                              ("Forecast accuracy and settings", ":material/tune:", "accuracy"),
+                              ("Forecast accuracy (MAE, RMSE)", ":material/tune:", "accuracy"),
                               ("All operating points", ":material/table_chart:", "overview")):
         st.button(label, icon=icon, key="more_" + name, width="stretch", type="tertiary",
                   on_click=ask_for, args=(name,))
@@ -602,7 +602,7 @@ def events_dialog():
     st.caption(det.EVENTS_NOTE)
 
 
-@st.dialog("Forecast accuracy and settings", width="large")
+@st.dialog("Forecast accuracy (MAE, RMSE) and settings", width="large")
 def accuracy_dialog():
     det.show_accuracy(res, op, forecasts)
 
@@ -632,6 +632,8 @@ seen on normal data (its 99.9th percentile), that 30 s segment is flagged.
 - **Forecast vs measured:** what the models saw, what they forecast, and what happened.
 - **Which sensors raise the alarms?** How often each sensor triggered a flag, inside and outside
   events.
+- **Forecast accuracy (under More):** MAE and RMSE per sensor on the normal test windows, in each
+  sensor's own units, the thresholds, and the hyperparameters each model was given.
 
 **Task 1, bottom right.** How far each sensor moved during each confirmed anomaly (in standard
 deviations of the normal run), and the anomalous run against the normal run.
