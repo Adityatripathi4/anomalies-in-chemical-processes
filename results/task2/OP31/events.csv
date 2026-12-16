@@ -1,0 +1,7 @@
+event_id,confirmed,event_start,event_end,segments_in_event,segments_flagged,detected,first_detection,delay_s,first_sensors,model
+OP031TA001A001,True,10:23:44,10:34:14,21,8,True,10:24:09,25,FYI702,Model A
+OP031TA001A002,True,11:12:01,11:29:10,35,20,True,11:12:09,8,FYI702,Model A
+OP031TA001A001,True,10:23:44,10:34:14,21,19,True,10:24:09,25,FYI702,Model B
+OP031TA001A002,True,11:12:01,11:29:10,35,24,True,11:12:09,8,FYI702,Model B
+OP031TA001A001,True,10:23:44,10:34:14,21,5,True,10:24:09,25,FYI702,Persistence
+OP031TA001A002,True,11:12:01,11:29:10,35,24,True,11:12:09,8,FYI702,Persistence

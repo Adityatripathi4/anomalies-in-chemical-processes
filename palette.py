@@ -13,6 +13,9 @@ EDGE = "#4e5668"
 BASE = "#232832"        # fill of a drawn vessel
 GLOW = "#3a2a1c"        # fill of a selected one
 
+MODEL_A = "#9b87f5"     # Task 2, Model A (LSTM): its detections and forecasts
+MODEL_B = "#26b5a0"     # Task 2, Model B (TCN)
+
 CHART_HEIGHT = 380      # every chart unless it has a reason to differ
 
 ACCENT = ANOMALY        # what "selected" looks like in the plant drawing

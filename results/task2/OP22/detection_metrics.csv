@@ -1,0 +1,7 @@
+model,ground_truth,precision,recall,f1,tp,fp,fn,tn,fp_within_10_min_after_event
+Model A,all annotated,1.0,0.8482758620689655,0.917910447761194,246,0,44,0,0
+Model A,confirmed only,1.0,0.8482758620689655,0.917910447761194,246,0,44,0,0
+Model B,all annotated,1.0,1.0,1.0,290,0,0,0,0
+Model B,confirmed only,1.0,1.0,1.0,290,0,0,0,0
+Persistence,all annotated,1.0,0.5758620689655173,0.7308533916849016,167,0,123,0,0
+Persistence,confirmed only,1.0,0.5758620689655173,0.7308533916849016,167,0,123,0,0

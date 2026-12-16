@@ -1,6 +1,8 @@
 # Catching Anomalies in a Distillation Column.
 # One page: highlights across the top, the plant on the left, the anomalies
-# and the sensor responses in the middle.
+# and the sensor responses in the middle. A switch in the rail turns the
+# middle into the Task 2 view (detection.py): which events each forecasting
+# model detects, and when.
 # Run with: streamlit run app.py
 
 import numpy as np
@@ -10,6 +12,7 @@ import streamlit as st
 
 import plant
 from anomaly_annotations import OPS, SENSOR_LABELS, SENSORS
+import detection
 from data import ANOMALOUS_RUN, DAY, NORMAL_RUN, data_missing, load_events, load_run, run_path
 from impact import headline, impact_matrix
 from palette import ANOMALY, EDGE, NORMAL, SIGNAL
@@ -58,6 +61,9 @@ rail, main = st.columns([1, 3], gap="medium")
 with rail:
     st.markdown("#### The plant")
     op = st.selectbox("Operating point", OPS, key="op")
+    view = st.radio("View", ["Anomalies", "Model detections"], key="view", horizontal=True,
+                    help="Anomalies: how the sensors react to each annotated disturbance. "
+                         "Model detections: which events the two forecasting models flag, and when.")
 
     events = load_events(op)
     confirmed = events[events["confirmed"]]
@@ -104,6 +110,10 @@ with rail:
 # ------------------------------------------------------------------ the page
 
 with main:
+    if view == "Model detections":
+        detection.render(op, selected_sensor)
+        st.stop()
+
     st.title("Catching Anomalies in a Distillation Column")
     st.caption("How the sensors react when a disturbance is applied, across six "
                "operating points of a batch distillation.")

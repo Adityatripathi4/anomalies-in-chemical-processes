@@ -1,0 +1,16 @@
+{
+  "op": "OP31",
+  "seed": 0,
+  "model_a": {
+    "hidden": 32,
+    "use_level": false,
+    "pool": 10,
+    "epochs": 80
+  },
+  "model_b": {
+    "hidden": 32,
+    "use_level": true,
+    "pool": 5,
+    "epochs": 50
+  }
+}

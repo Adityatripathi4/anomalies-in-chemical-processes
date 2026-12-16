@@ -1,0 +1,5 @@
+# Extra packages for training the Task 2 forecasters (task2_run.py).
+# The Streamlit dashboard itself only needs requirements.txt.
+-r requirements.txt
+torch>=2.2
+kaleido>=0.2  # optional, for the PNG export of the timeline

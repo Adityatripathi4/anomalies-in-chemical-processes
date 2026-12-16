@@ -1,0 +1,4 @@
+event_id,confirmed,event_start,event_end,segments_in_event,segments_flagged,detected,first_detection,delay_s,first_sensors,model
+OP010TA001A001,True,16:20:44,16:37:56,34,14,True,16:21:40,56,PY23,Model A
+OP010TA001A001,True,16:20:44,16:37:56,34,34,True,16:21:10,26,"FYI702, PDI701, PDI702, PY23, T703, T709",Model B
+OP010TA001A001,True,16:20:44,16:37:56,34,2,True,16:29:40,536,PDI701,Persistence

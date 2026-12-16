@@ -1,0 +1,16 @@
+{
+  "op": "OP18",
+  "seed": 0,
+  "model_a": {
+    "hidden": 32,
+    "use_level": false,
+    "pool": 5,
+    "epochs": 110
+  },
+  "model_b": {
+    "hidden": 64,
+    "use_level": false,
+    "pool": 10,
+    "epochs": 40
+  }
+}
