@@ -1,16 +1,18 @@
-# Task 2 in the dashboard: which events does each forecasting model detect,
-# and when?
+# Task 2 in the dashboard: which events each forecasting model detects, and
+# when.
 #
 # Everything here is read from what task2_run.py saved in results/task2/<OP>/,
-# so the dashboard itself never trains a model and needs no torch.
+# so the dashboard itself never trains a model and needs no torch. app.py
+# places these pieces on the page.
 #
+#   numbers      the headline scores for the strip at the top
 #   timeline     the expert annotation and both models on one time axis,
 #                with one sensor drawn above it (slide 2 of the task)
-#   segment      click a dot: which sensors went over their thresholds, and
-#                the forecasts against what was measured
-#   events       which annotated events each model caught, and how fast
-#   accuracy     forecast MAE, thresholds and the chosen hyperparameters
-#   all OPs      the headline numbers for every operating point
+#   evidence     which sensors pushed one segment over their thresholds
+#   forecast     the 180 s the models saw, their 30 s forecast, and what
+#                was measured
+#   alarms       which sensors raise the alarms, inside and outside events
+#   tables       events caught, forecast accuracy and settings, all OPs
 
 import json
 import os
@@ -21,8 +23,8 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-from anomaly_annotations import OPS, SENSOR_LABELS, SENSORS
-from data import ANOMALOUS_RUN, DAY, load_run, run_path
+from anomaly_annotations import OPS, SENSORS
+from data import ANOMALOUS_RUN, DAY
 from palette import ANOMALY, EDGE, MODEL_A, MODEL_B, MUTED, SIGNAL
 
 RESULTS_DIR = "results/task2"
@@ -74,6 +76,8 @@ def load_truth(op):
     return load_events(f"batch_distillation_dataset/{op}", ANOMALOUS_RUN.replace(".csv", ""))
 
 
+# ------------------------------------------------------------------ helpers
+
 def short_id(event_id):
     return ", ".join(part.strip()[-4:] for part in str(event_id).split(","))
 
@@ -103,7 +107,15 @@ def event_summary(events, model, only_confirmed):
                      "first_detection": first["first_detection"] if first is not None else "",
                      "delay_s": first["delay_s"] if first is not None else np.nan,
                      "start": group["event_start"].min()})
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows, columns=["event_id", "intervals", "caught", "first_detection",
+                                       "delay_s", "start"])
+
+
+def event_spans(truth):
+    """One row per annotated event, from its first interval to its last."""
+    return truth.groupby("event_id", sort=False).agg(
+        start=("start", "min"), end=("end", "max"), intervals=("start", "size"),
+        confirmed=("confirmed", "first"), perturbation=("perturbation", "first"))
 
 
 def clicked_point(state):
@@ -120,11 +132,49 @@ def clicked_point(state):
     return value
 
 
+def numbers(res, truth_label):
+    """Scores per model and per event for the chosen ground truth."""
+    rows = {m: metric_row(res["metrics"], m, truth_label) for m in ("Model A", "Model B", "Persistence")}
+    events = {m: event_summary(res["events"], m, truth_label == "confirmed only") for m in MODELS}
+    return rows, events
+
+
+def containing_events(truth, segment):
+    """The annotated intervals the segment's last reading falls inside."""
+    end = segment["target_end_s"]
+    return truth[(truth["start_s"] <= end) & (truth["end_s"] >= end)]
+
+
+def describe_segment(detections, index, truth):
+    """One line for a segment: its time, who flagged it, and where it ends."""
+    a, b = detections["Model A"].loc[index], detections["Model B"].loc[index]
+    who = "+".join(m for m, r in (("A", a), ("B", b)) if r["detected"]) or "not flagged"
+    if who != "not flagged":
+        who = "flagged by " + who
+    inside = containing_events(truth, a)
+    where = ("in " + ", ".join(dict.fromkeys(short_id(e) for e in inside["event_id"]))
+             if len(inside) else "outside events")
+    return a["target_start_time"][-8:] + "-" + a["detection_time"][-8:] + " · " + who + " · " + where
+
+
+def score_ratios(rows):
+    """Segment score divided by threshold, per sensor and model."""
+    return pd.DataFrame({model: [row[s + "_score"] / row[s + "_threshold"] for s in SENSORS]
+                         for model, row in rows.items()}, index=SENSORS)
+
+
+def tidy(fig, height, compact):
+    fig.update_layout(height=height, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                      font=dict(size=10 if compact else 12))
+    return fig
+
+
 # ------------------------------------------------------------------ figures
 
-def timeline_figure(run, truth, detections, sensor, truth_column, chosen, window=None):
-    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.04,
-                        row_heights=[0.48, 0.52])
+def timeline_figure(run, truth, detections, sensor, truth_column, chosen, window=None,
+                    height=430, compact=False):
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.05,
+                        row_heights=[0.5, 0.5])
     fig.add_trace(go.Scattergl(x=run["clock"], y=run[sensor], mode="lines",
                                line=dict(color=SIGNAL, width=1.2), name=sensor, showlegend=False,
                                hovertemplate=sensor + " %{y:.3f}<br>%{x|%H:%M:%S}<extra></extra>"),
@@ -138,7 +188,7 @@ def timeline_figure(run, truth, detections, sensor, truth_column, chosen, window
                                fillcolor=ANOMALY, opacity=0.18 if event["confirmed"] else 0.07,
                                line_width=0, layer="below"))
     if chosen is not None:
-        segment = detections["Model A"].iloc[chosen]
+        segment = detections["Model A"].loc[chosen]
         x0 = run["clock"].iloc[int(segment["target_start_s"])]
         x1 = run["clock"].iloc[int(segment["target_end_s"])]
         for axis in ("y", "y2"):
@@ -150,8 +200,8 @@ def timeline_figure(run, truth, detections, sensor, truth_column, chosen, window
     for _, event in truth.sort_values("confirmed").iterrows():
         fig.add_trace(go.Scatter(
             x=[DAY + event["start"], DAY + event["end"]], y=[lanes["Expert annotation"]] * 2,
-            mode="lines", line=dict(color=ANOMALY, width=12), opacity=1.0 if event["confirmed"] else 0.4,
-            showlegend=False,
+            mode="lines", line=dict(color=ANOMALY, width=10 if compact else 12),
+            opacity=1.0 if event["confirmed"] else 0.4, showlegend=False,
             hovertemplate=short_id(event["event_id"]) + (" (not confirmed)" if not event["confirmed"] else "")
             + "<br>" + str(event["perturbation"])[:90] + "<extra></extra>"),
             row=2, col=1)
@@ -166,16 +216,18 @@ def timeline_figure(run, truth, detections, sensor, truth_column, chosen, window
         inside = hits[truth_column].to_numpy().astype(bool)
         fig.add_trace(go.Scatter(
             x=x, y=[lanes[model]] * len(hits), mode="markers",
-            marker=dict(size=9, color=np.where(inside, COLOURS[model], "rgba(0,0,0,0)"),
+            marker=dict(size=8 if compact else 9, color=np.where(inside, COLOURS[model], "rgba(0,0,0,0)"),
                         line=dict(color=COLOURS[model], width=1.6)),
             customdata=hits.index.to_numpy(), text=names, showlegend=False,
             hovertemplate=model + " (" + MODELS[model] + ")<br>flagged at %{x|%H:%M:%S}"
                           "<br>sensors: %{text}<extra>click for details</extra>"),
             row=2, col=1)
 
-    fig.update_yaxes(title_text=sensor, showgrid=True, gridcolor=EDGE, automargin=True, row=1, col=1)
-    fig.update_yaxes(tickvals=list(lanes.values()),
-                     ticktext=["Expert annotation", "Model A · LSTM", "Model B · TCN"],
+    labels = (["Expert", "A · LSTM", "B · TCN"] if compact
+              else ["Expert annotation", "Model A · LSTM", "Model B · TCN"])
+    fig.update_yaxes(title_text=None if compact else sensor, showgrid=True, gridcolor=EDGE,
+                     automargin=True, nticks=4 if compact else None, row=1, col=1)
+    fig.update_yaxes(tickvals=list(lanes.values()), ticktext=labels,
                      range=[0.4, 3.6], showgrid=False, automargin=True, fixedrange=True, row=2, col=1)
     fig.update_xaxes(tickformat="%H:%M", showgrid=False, row=2, col=1)
     if window is not None:
@@ -185,259 +237,112 @@ def timeline_figure(run, truth, detections, sensor, truth_column, chosen, window
         if len(shown):
             pad = float(shown.max() - shown.min()) * 0.08 or 1.0
             fig.update_yaxes(range=[float(shown.min()) - pad, float(shown.max()) + pad], row=1, col=1)
-    fig.update_layout(height=430, margin=dict(l=0, r=0, t=6, b=0), hovermode="closest",
-                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+    fig.update_layout(margin=dict(l=0, r=0, t=4, b=0), hovermode="closest",
                       dragmode="zoom", clickmode="event+select")
-    return fig
+    return tidy(fig, height, compact)
 
 
-def evidence_figure(rows):
-    """Score / threshold for every sensor and both models in one segment."""
-    ratios = pd.DataFrame({model: [row[s + "_score"] / row[s + "_threshold"] for s in SENSORS]
-                           for model, row in rows.items()}, index=SENSORS)
+def evidence_figure(rows, height=360, compact=False, top=None):
+    """Score / threshold for every sensor (or the `top` highest) and both models."""
+    ratios = score_ratios(rows)
     order = ratios.max(axis=1).sort_values().index
+    if top:
+        order = order[-top:]
     fig = go.Figure()
     for model, row in rows.items():
         values = ratios.loc[order, model]
         fig.add_trace(go.Bar(
-            y=list(order), x=values, orientation="h", name=model + " · " + MODELS[model],
+            y=list(order), x=values, orientation="h",
+            name=(model[-1] + " · " if compact else model + " · ") + MODELS[model],
             marker_color=COLOURS[model],
             customdata=np.stack([[row[s + "_score"] for s in order], [row[s + "_threshold"] for s in order]], axis=1),
             hovertemplate="%{y}: score %{customdata[0]:.4g}, threshold %{customdata[1]:.4g}"
                           "<br>%{x:.2f} × threshold<extra>" + model + "</extra>"))
     fig.add_vline(x=1, line=dict(color=ANOMALY, width=2, dash="dash"))
-    top = max(1.5, float(ratios.max().max()) * 1.08)
-    fig.update_layout(barmode="group", height=360, margin=dict(l=0, r=10, t=6, b=0),
-                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                      xaxis=dict(title="segment score ÷ threshold (over 1 = flagged)",
-                                 type="log" if top > 20 else "linear",
-                                 range=None if top > 20 else [0, top],
+    top_value = max(1.5, float(ratios.loc[order].max().max()) * 1.08)
+    fig.update_layout(barmode="group", margin=dict(l=0, r=6, t=4, b=0),
+                      xaxis=dict(title=None if compact else "segment score ÷ threshold (over 1 = flagged)",
+                                 type="log" if top_value > 20 else "linear",
+                                 range=None if top_value > 20 else [0, top_value],
                                  showgrid=True, gridcolor=EDGE, automargin=True),
-                      yaxis=dict(automargin=True), legend=dict(orientation="h", y=1.1, x=0))
-    return fig
+                      yaxis=dict(automargin=True),
+                      legend=dict(orientation="h", y=1.0, yanchor="bottom", x=0))
+    return tidy(fig, height, compact)
 
 
-def forecast_figure(run, segment, forecasts, index, sensor):
+def forecast_figure(run, segment, forecasts, index, sensor, height=360, compact=False):
     """The 180 s the models saw, the 30 s they forecast, and what happened."""
     start, end = int(segment["target_start_s"]), int(segment["target_end_s"])
     column = SENSORS.index(sensor)
     history = run.iloc[max(0, start - 180):start]
     target = run.iloc[start:end + 1]
     fig = go.Figure()
-    fig.add_trace(go.Scatter(x=history["clock"], y=history[sensor], mode="lines", name="measured, history",
+    fig.add_trace(go.Scatter(x=history["clock"], y=history[sensor], mode="lines",
+                             name="history" if compact else "measured, history",
                              line=dict(color=SIGNAL, width=1.2)))
-    fig.add_trace(go.Scatter(x=target["clock"], y=target[sensor], mode="lines", name="measured, forecast window",
+    fig.add_trace(go.Scatter(x=target["clock"], y=target[sensor], mode="lines",
+                             name="measured" if compact else "measured, forecast window",
                              line=dict(color=SIGNAL, width=2.4)))
     for model, key in (("Model A", "model_a_anomalous"), ("Model B", "model_b_anomalous")):
         fig.add_trace(go.Scatter(x=target["clock"], y=forecasts[key][index, :, column], mode="lines",
-                                 name=model + " · " + MODELS[model] + " forecast",
+                                 name=(model[-1] if compact else model + " · " + MODELS[model] + " forecast"),
                                  line=dict(color=COLOURS[model], width=2, dash="dash")))
     fig.add_vrect(x0=target["clock"].iloc[0], x1=target["clock"].iloc[-1], fillcolor=MUTED,
                   opacity=0.12, line_width=0, layer="below")
-    fig.update_layout(height=360, margin=dict(l=0, r=0, t=6, b=0), hovermode="x unified",
-                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                      legend=dict(orientation="h", y=1.16, x=0), yaxis_title=sensor)
-    fig.update_xaxes(tickformat="%H:%M:%S", showgrid=False, automargin=True)
-    fig.update_yaxes(showgrid=True, gridcolor=EDGE, automargin=True)
-    return fig
+    fig.update_layout(margin=dict(l=0, r=0, t=4, b=0), hovermode="x unified",
+                      legend=dict(orientation="h", y=1.0, yanchor="bottom", x=0),
+                      yaxis_title=None if compact else sensor)
+    fig.update_xaxes(tickformat="%H:%M:%S", showgrid=False, automargin=True, nticks=4 if compact else None)
+    fig.update_yaxes(showgrid=True, gridcolor=EDGE, automargin=True, nticks=5 if compact else None)
+    return tidy(fig, height, compact)
 
 
-# ------------------------------------------------------------------ the view
+def alarm_counts(frame, truth_column):
+    inside = frame[truth_column].to_numpy().astype(bool)
+    return pd.DataFrame({
+        "inside": [int((frame[s + "_flag"].to_numpy() & inside).sum()) for s in SENSORS],
+        "outside": [int((frame[s + "_flag"].to_numpy() & ~inside).sum()) for s in SENSORS],
+    }, index=SENSORS)
 
-def render(op, picked_sensor=None):
-    st.title("Which events does each model detect, and when?")
-    st.caption("Two forecasters, Model A (an LSTM) and Model B (a TCN), predict the next "
-               "30 s of all 11 sensors from the previous 180 s. Each was trained on the "
-               "normal run of this operating point only. A 30 s segment is flagged when any "
-               "sensor's mean absolute forecast error is above that sensor's threshold, the "
-               "99.9th percentile of the errors on the normal test windows.")
 
-    if not results_ready(op):
-        st.warning(f"No Task 2 results for {op} yet. Run `python task2_run.py {op}` first.")
-        return
+def alarms_figure(detections, truth_column, height=360, compact=False):
+    """How often each sensor went over its threshold, per model: solid inside
+    an annotated event, hatched outside (a potential false alarm)."""
+    counts = {m: alarm_counts(detections[m], truth_column) for m in MODELS}
+    total = sum(c.sum(axis=1) for c in counts.values())
+    order = total[total > 0].sort_values().index
+    fig = go.Figure()
+    for model in MODELS:
+        frame = counts[model].loc[order]
+        tag = model[-1] + " · " + MODELS[model]
+        fig.add_trace(go.Bar(y=list(order), x=frame["inside"], orientation="h", offsetgroup=model,
+                             name=tag + " inside", marker_color=COLOURS[model],
+                             hovertemplate="%{y}: %{x} segments inside events<extra>" + tag + "</extra>"))
+        fig.add_trace(go.Bar(y=list(order), x=frame["outside"], base=frame["inside"], orientation="h",
+                             offsetgroup=model, name=tag + " outside", marker_color=COLOURS[model],
+                             marker_pattern_shape="/", opacity=0.45,
+                             hovertemplate="%{y}: %{x} segments outside events<extra>" + tag + "</extra>"))
+    fig.update_layout(barmode="group", margin=dict(l=0, r=6, t=4, b=0),
+                      xaxis=dict(title=None if compact else "flagged segments (solid inside an event, "
+                                 "hatched outside)", showgrid=True, gridcolor=EDGE, automargin=True),
+                      yaxis=dict(automargin=True), showlegend=not compact,
+                      legend=dict(orientation="h", y=1.0, yanchor="bottom", x=0))
+    return tidy(fig, height, compact)
 
-    res = load_results(op)
-    detections = res["detections"]
-    truth_all = load_truth(op)
-    run = load_run(run_path(op, ANOMALOUS_RUN))
-    forecasts = load_forecasts(op)
 
-    # a new operating point starts from a clean selection
-    if st.session_state.get("det_op") != op:
-        st.session_state["det_op"] = op
-        for key in ("det_segment", "det_sensor", "det_trace", "det_timeline", "det_last_click", "det_zoom"):
-            st.session_state.pop(key, None)
+# ------------------------------------------------------------------ tables
 
-    # a sensor clicked in the plant drawing becomes the sensor shown here
-    if picked_sensor in SENSORS and picked_sensor != st.session_state.get("det_picked"):
-        st.session_state["det_trace"] = picked_sensor
-        st.session_state["det_sensor"] = picked_sensor
-    st.session_state["det_picked"] = picked_sensor
-
-    has_unconfirmed = not truth_all["confirmed"].all()
-    truth_label, truth_column, truth = "all annotated", "truth", truth_all
-    if has_unconfirmed:
-        choice = st.segmented_control(
-            "Count as anomalous", ["All annotated events", "Confirmed events only"],
-            default="All annotated events", key="det_truth",
-            help="Some events at this operating point have class Anomaly rather than "
-                 "ConfirmedAnomaly. This choice changes the scores and which dots count "
-                 "as inside an event.")
-        if choice == "Confirmed events only":
-            truth_label, truth_column = "confirmed only", "truth_confirmed"
-            truth = truth_all[truth_all["confirmed"]]
-
-    # headline numbers ------------------------------------------------------
-    rows = {m: metric_row(res["metrics"], m, truth_label) for m in ("Model A", "Model B", "Persistence")}
-    summaries = {m: event_summary(res["events"], m, truth_label == "confirmed only") for m in MODELS}
-    n_events = len(summaries["Model A"])
-    baseline = flag_everything_f1(rows["Model A"])
-
-    tiles = st.columns(5)
-    for tile, model in zip(tiles, MODELS):
-        row = rows[model]
-        tile.metric(model + " · " + MODELS[model] + " F1", f"{row['f1']:.2f}",
-                    delta=f"precision {row['precision']:.2f} · recall {row['recall']:.2f}",
-                    delta_color="off",
-                    help="Segment-level scores. A segment counts as anomalous when its last "
-                         "reading falls inside an annotated event.")
-    tiles[2].metric("F1 flagging everything", f"{baseline:.2f}",
-                    delta=f"persistence F1 {rows['Persistence']['f1']:.2f}", delta_color="off",
-                    help="Two references. Flagging everything scores this F1 without any model; "
-                         "when the annotated share of the run is large, it is hard to beat. "
-                         "The second number is the same pipeline with a forecast that repeats "
-                         "the last reading.")
-    tiles[3].metric("Events caught · A · B",
-                    f"{(summaries['Model A']['caught'] > 0).sum()} · {(summaries['Model B']['caught'] > 0).sum()}"
-                    f" of {n_events}",
-                    help="An event counts as caught when a flagged segment ends inside any of its "
-                         "intervals. Events no segment can end inside are left out.")
-    tiles[4].metric("False alarms · A · B", f"{int(rows['Model A']['fp'])} · {int(rows['Model B']['fp'])}",
-                    delta=f"of {int(rows['Model A']['fp'] + rows['Model A']['tn'])} normal segments",
-                    delta_color="off",
-                    help="Flagged segments that end outside every annotated event. Some sit just "
-                         "after an event, while the process is still settling.")
-
-    # timeline --------------------------------------------------------------
-    st.markdown("###### Detection timeline")
-    flagged_any = detections["Model A"]["detected"] | detections["Model B"]["detected"]
-    counts = pd.Series({s: int((detections["Model A"][s + "_flag"] | detections["Model B"][s + "_flag"]).sum())
-                        for s in SENSORS})
-    default_trace = picked_sensor if picked_sensor in SENSORS else counts.idxmax()
-    if st.session_state.get("det_trace") not in SENSORS:
-        st.session_state["det_trace"] = default_trace
-    left, middle, right = st.columns([2, 2, 3])
-    trace_sensor = left.selectbox("Sensor above the timeline", SENSORS, key="det_trace",
-                                  format_func=lambda s: s + " - " + SENSOR_LABELS[s])
-    spans = truth.groupby("event_id", sort=False).agg(start=("start", "min"), end=("end", "max"))
-    zoom_options = ["Whole run"] + list(spans.index)
-    if st.session_state.get("det_zoom") not in zoom_options:
-        st.session_state.pop("det_zoom", None)
-    zoom = middle.selectbox("Zoom to", zoom_options, key="det_zoom",
-                            format_func=lambda e: e if e == "Whole run" else short_id(e) + "  ("
-                            + str(spans.loc[e, "start"]).split()[-1][:5] + "-"
-                            + str(spans.loc[e, "end"]).split()[-1][:5] + ")")
-    window = None
-    if zoom != "Whole run":
-        margin = pd.Timedelta("10min")
-        window = (DAY + spans.loc[zoom, "start"] - margin, DAY + spans.loc[zoom, "end"] + margin)
-    right.caption("Each dot is a flagged 30 s segment, placed at its last reading. Filled: "
-                  "inside an annotated event. Hollow: outside, a potential false alarm. "
-                  "Orange bands are the annotated events (paler: not confirmed). "
-                  "**Click a dot** to see why that segment was flagged; drag to zoom, "
-                  "double-click to reset.")
-
-    # the segment shown below: a clicked dot wins, else the selector
-    choices = list(detections["Model A"].index)
-    if "det_segment_pending" in st.session_state:
-        st.session_state["det_segment"] = st.session_state.pop("det_segment_pending")
-    if st.session_state.get("det_segment") not in choices:
-        inside = detections["Model A"][flagged_any & detections["Model A"][truth_column]]
-        st.session_state["det_segment"] = int(inside.index[0]) if len(inside) else (
-            int(detections["Model A"][flagged_any].index[0]) if flagged_any.any() else 0)
-    chosen = st.session_state["det_segment"]
-
-    clicked = st.plotly_chart(
-        timeline_figure(run, truth, detections, trace_sensor, truth_column, chosen, window),
-        key="det_timeline", on_select="rerun", selection_mode="points",
-        config={"displaylogo": False, "modeBarButtonsToRemove": ["lasso2d", "select2d"]},
-        width="stretch")
-    # act on a click once: the chart keeps its selection after the rerun, and
-    # an old click must not override a segment picked in the list below
-    point = clicked_point(clicked)
-    if point is not None and point != st.session_state.get("det_last_click"):
-        st.session_state["det_last_click"] = point
-        if int(point) in choices and int(point) != chosen:
-            st.session_state["det_segment_pending"] = int(point)
-            st.session_state.pop("det_sensor", None)
-            st.rerun()
-
-    # one segment -------------------------------------------------------------
-    st.markdown("###### Why was this segment flagged?")
-
-    def describe(i):
-        a, b = detections["Model A"].loc[i], detections["Model B"].loc[i]
-        who = [m for m, r in (("A", a), ("B", b)) if r["detected"]]
-        where = "inside event" if a[truth_column] else "outside events"
-        return (a["target_start_time"] + " - " + a["detection_time"] + "  ·  "
-                + ("flagged by " + " and ".join(who) if who else "not flagged") + "  ·  " + where)
-
-    only_flagged = st.toggle("List only flagged segments", value=True, key="det_only_flagged")
-    options = [i for i in choices if flagged_any.loc[i]] if only_flagged and flagged_any.any() else choices
-    if chosen not in options:
-        options = sorted(set(options) | {chosen})
-    chosen = st.selectbox("Segment", options, key="det_segment", format_func=describe)
-
-    segment_rows = {m: detections[m].loc[chosen] for m in MODELS}
-    segment = segment_rows["Model A"]
-    ratio = pd.Series({s: max(r[s + "_score"] / r[s + "_threshold"] for r in segment_rows.values())
-                       for s in SENSORS})
-    default_sensor = picked_sensor if picked_sensor in SENSORS else ratio.idxmax()
-    if st.session_state.get("det_sensor") not in SENSORS:
-        st.session_state["det_sensor"] = default_sensor
-
-    containing = truth_all[(truth_all["start_s"] <= segment["target_end_s"])
-                           & (truth_all["end_s"] >= segment["target_end_s"])]
-    if len(containing):
-        names = "; ".join(short_id(e["event_id"]) + ": " + str(e["perturbation"])[:110]
-                          + ("" if e["confirmed"] else " (not confirmed)")
-                          for _, e in containing.iterrows())
-        st.info("This segment ends inside an annotated event. " + names, icon=":material/warning:")
-    else:
-        st.caption("This segment ends outside every annotated event.")
-
-    evidence, forecast = st.columns([2, 3], gap="medium")
-    with evidence:
-        st.plotly_chart(evidence_figure(segment_rows), width="stretch",
-                        config={"displayModeBar": False})
-        fired = {m: [s for s in SENSORS if r[s + "_flag"]] for m, r in segment_rows.items()}
-        st.caption("Each bar is that sensor's mean absolute forecast error over the 30 s, "
-                   "divided by its threshold. Over the dashed line means over the threshold. "
-                   + " ".join(f"{m} flagged: {', '.join(v) if v else 'nothing'}." for m, v in fired.items()))
-    with forecast:
-        sensor = st.selectbox("Sensor", SENSORS, key="det_sensor",
-                              format_func=lambda s: s + " - " + SENSOR_LABELS[s])
-        st.plotly_chart(forecast_figure(run, segment, forecasts, chosen, sensor), width="stretch",
-                        config={"displayModeBar": False})
-        scores = {m: r[sensor + "_score"] for m, r in segment_rows.items()}
-        limits = {m: r[sensor + "_threshold"] for m, r in segment_rows.items()}
-        st.caption("The thin line is the 180 s the models saw; the shaded 30 s is what they "
-                   "forecast. " + " ".join(
-                       f"{m}: mean error {scores[m]:.4g} against threshold {limits[m]:.4g}"
-                       + (" (over)." if scores[m] > limits[m] else ".") for m in MODELS))
-
-    # events ------------------------------------------------------------------
-    st.markdown("###### Which events did each model catch?")
-    truth_events = truth.groupby("event_id", sort=False).agg(
-        start=("start", "min"), end=("end", "max"), intervals=("start", "size"),
-        confirmed=("confirmed", "first"), perturbation=("perturbation", "first")).reset_index()
+def events_table(res, truth, truth_label):
+    """One row per annotated event: what happened and how each model did."""
+    spans = event_spans(truth).reset_index()
     table = pd.DataFrame({
-        "Event": truth_events["event_id"].map(short_id),
-        "What happened": truth_events["perturbation"].fillna("").str.slice(0, 60),
-        "Intervals": truth_events["intervals"],
-        "From": truth_events["start"].map(lambda t: str(t).split()[-1]),
-        "To": truth_events["end"].map(lambda t: str(t).split()[-1]),
+        "Event": spans["event_id"].map(short_id),
+        "What happened": spans["perturbation"].fillna("").str.slice(0, 60),
+        "Intervals": spans["intervals"],
+        "From": spans["start"].map(lambda t: str(t).split()[-1]),
+        "To": spans["end"].map(lambda t: str(t).split()[-1]),
     })
+    _, summaries = numbers(res, truth_label)
 
     def outcome(summary, event_id):
         if event_id not in summary.index:
@@ -450,106 +355,75 @@ def render(op, picked_sensor=None):
 
     for model in MODELS:
         summary = summaries[model].set_index("event_id")
-        table[model[-1] + " · " + MODELS[model]] = truth_events["event_id"].map(lambda e: outcome(summary, e))
-    st.dataframe(table, hide_index=True, width="stretch", height=min(420, 40 + 35 * len(table)))
-    st.caption("A · LSTM and B · TCN: how many of the event's intervals the model flagged, its first "
+        table[model[-1] + " · " + MODELS[model]] = spans["event_id"].map(lambda e: outcome(summary, e))
+    return table
+
+
+EVENTS_NOTE = ("A · LSTM and B · TCN: how many of the event's intervals the model flagged, its first "
                "flag and how long after the event's first interval began. An interval is scorable when "
                "at least one segment ends inside it; very short intervals and ones in the last seconds "
                "of the run are not. Segments end every 30 s, so the earliest possible flag comes up to "
                "30 s after an event begins.")
 
-    # which sensors raise the alarms ----------------------------------------------
-    st.markdown("###### Which sensors raise the alarms?")
-    columns = st.columns(2, gap="medium")
-    for col, model in zip(columns, MODELS):
-        frame = detections[model]
-        inside = frame[truth_column].to_numpy().astype(bool)
-        counts = pd.DataFrame({
-            "inside": [int((frame[s + "_flag"].to_numpy() & inside).sum()) for s in SENSORS],
-            "outside": [int((frame[s + "_flag"].to_numpy() & ~inside).sum()) for s in SENSORS],
-        }, index=SENSORS)
-        counts = counts[(counts.sum(axis=1)) > 0].sort_values("inside", ascending=True)
-        fig = go.Figure()
-        if len(counts):
-            fig.add_trace(go.Bar(y=list(counts.index), x=counts["inside"], orientation="h",
-                                 name="inside an event", marker_color=COLOURS[model],
-                                 hovertemplate="%{y}: %{x} segments inside events<extra></extra>"))
-            fig.add_trace(go.Bar(y=list(counts.index), x=counts["outside"], orientation="h",
-                                 name="outside, potential false alarm", marker_color=COLOURS[model],
-                                 marker_pattern_shape="/", opacity=0.45,
-                                 hovertemplate="%{y}: %{x} segments outside events<extra></extra>"))
-        fig.update_layout(barmode="stack", height=90 + 26 * max(len(counts), 3), margin=dict(l=0, r=10, t=36, b=0),
-                          paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                          xaxis=dict(title="flagged segments", showgrid=True, gridcolor=EDGE, automargin=True),
-                          yaxis=dict(automargin=True),
-                          legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0, traceorder="normal"))
-        col.markdown("**" + model + " · " + MODELS[model] + "**")
-        col.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
-    st.caption("A segment can count for several sensors. Sensors that never went over their "
-               "threshold are left out.")
 
-    # forecast accuracy -------------------------------------------------------
-    with st.expander("Forecast accuracy, thresholds and model settings for " + op):
-        mae, limits = res["mae"], res["thresholds"]
-        accuracy = pd.DataFrame({
-            "Sensor": SENSORS,
-            "MAE A · LSTM": mae.loc[list(SENSORS), "MAE Model A"].to_numpy(),
-            "MAE B · TCN": mae.loc[list(SENSORS), "MAE Model B"].to_numpy(),
-            "MAE persistence": mae.loc[list(SENSORS), "MAE Persistence"].to_numpy(),
-            "Threshold A": limits.loc[list(SENSORS), "Model A"].to_numpy(),
-            "Threshold B": limits.loc[list(SENSORS), "Model B"].to_numpy(),
+def show_accuracy(res, op, forecasts):
+    mae, limits = res["mae"], res["thresholds"]
+    accuracy = pd.DataFrame({
+        "Sensor": SENSORS,
+        "MAE A · LSTM": mae.loc[list(SENSORS), "MAE Model A"].to_numpy(),
+        "MAE B · TCN": mae.loc[list(SENSORS), "MAE Model B"].to_numpy(),
+        "MAE persistence": mae.loc[list(SENSORS), "MAE Persistence"].to_numpy(),
+        "Threshold A": limits.loc[list(SENSORS), "Model A"].to_numpy(),
+        "Threshold B": limits.loc[list(SENSORS), "Model B"].to_numpy(),
+    })
+    st.dataframe(accuracy, hide_index=True, width="stretch",
+                 column_config={c: st.column_config.NumberColumn(format="%.4g")
+                                for c in accuracy.columns if c != "Sensor"})
+    n_normal = len(forecasts["normal_observed"])
+    st.caption(f"Mean absolute error on the {n_normal} normal test windows of {op}, in each sensor's own "
+               "units (temperatures in °C). Persistence repeats the last reading and is a reference "
+               f"only. With {n_normal} normal test segments, the 99.9th percentile is in practice the "
+               "largest normal score.")
+    settings = res["settings"]
+    cols = st.columns(2)
+    for col, (model, key) in zip(cols, (("Model A", "model_a"), ("Model B", "model_b"))):
+        chosen = settings[key]
+        col.markdown(f"**{model} · {MODELS[model]}**")
+        col.dataframe(pd.DataFrame({"Setting": [SETTING_NAMES.get(k, k) for k in chosen],
+                                    "Value": [str(v) for v in chosen.values()]}),
+                      hide_index=True, width="stretch")
+        tuning = res["tuning"].get(model)
+        if tuning is not None and len(tuning):
+            score = "cv_score" if "cv_score" in tuning else tuning.columns[-1]
+            col.caption(f"Chosen by purged 5-fold cross-validation on the training windows: "
+                        f"score {tuning[score].min():.3f} (range {tuning[score].min():.3f}-"
+                        f"{tuning[score].max():.3f} over {len(tuning)} settings; below 1 beats "
+                        "repeating the last reading).")
+
+
+def overview_table():
+    overview = []
+    for each in OPS:
+        if not results_ready(each):
+            overview.append({"Operating point": each})
+            continue
+        other = load_results(each)
+        rows, summaries = numbers(other, "all annotated")
+        row_a, row_b = rows["Model A"], rows["Model B"]
+        ev_a, ev_b = summaries["Model A"], summaries["Model B"]
+        overview.append({
+            "Operating point": each,
+            "F1 A · LSTM": row_a["f1"], "F1 B · TCN": row_b["f1"],
+            "F1 flag everything": flag_everything_f1(row_a),
+            "Recall A": row_a["recall"], "Recall B": row_b["recall"],
+            "False alarms A": int(row_a["fp"]), "False alarms B": int(row_b["fp"]),
+            "Events caught A": f"{(ev_a['caught'] > 0).sum()} of {len(ev_a)}",
+            "Events caught B": f"{(ev_b['caught'] > 0).sum()} of {len(ev_b)}",
+            "Segments in events": f"{int(row_a['tp'] + row_a['fn'])} of "
+                                  f"{int(row_a['tp'] + row_a['fp'] + row_a['fn'] + row_a['tn'])}",
         })
-        st.dataframe(accuracy, hide_index=True, width="stretch",
-                     column_config={c: st.column_config.NumberColumn(format="%.4g")
-                                    for c in accuracy.columns if c != "Sensor"})
-        n_normal = len(forecasts["normal_observed"])
-        st.caption(f"Mean absolute error on the {n_normal} normal test windows, in each sensor's own "
-                   "units (temperatures in °C). Persistence repeats the last reading and is a "
-                   f"reference only. With {n_normal} normal test segments, the 99.9th percentile "
-                   "is in practice the largest normal score.")
-        settings = res["settings"]
-        cols = st.columns(2)
-        for col, (model, key) in zip(cols, (("Model A", "model_a"), ("Model B", "model_b"))):
-            chosen_settings = settings[key]
-            col.markdown(f"**{model} · {MODELS[model]}**")
-            col.dataframe(pd.DataFrame({"Setting": [SETTING_NAMES.get(k, k) for k in chosen_settings],
-                                        "Value": [str(v) for v in chosen_settings.values()]}),
-                          hide_index=True, width="stretch")
-            tuning = res["tuning"].get(model)
-            if tuning is not None and len(tuning):
-                score = "cv_score" if "cv_score" in tuning else tuning.columns[-1]
-                col.caption(f"Chosen by purged 5-fold cross-validation on the training windows: "
-                            f"score {tuning[score].min():.3f} (range {tuning[score].min():.3f}-"
-                            f"{tuning[score].max():.3f} over {len(tuning)} settings; below 1 beats "
-                            "repeating the last reading).")
+    return pd.DataFrame(overview)
 
-    # every operating point -----------------------------------------------------
-    with st.expander("All operating points at a glance"):
-        overview = []
-        for each in OPS:
-            if not results_ready(each):
-                overview.append({"Operating point": each})
-                continue
-            other = load_results(each)
-            row_a = metric_row(other["metrics"], "Model A", "all annotated")
-            row_b = metric_row(other["metrics"], "Model B", "all annotated")
-            ev_a = event_summary(other["events"], "Model A", False)
-            ev_b = event_summary(other["events"], "Model B", False)
-            overview.append({
-                "Operating point": each,
-                "F1 A · LSTM": row_a["f1"], "F1 B · TCN": row_b["f1"],
-                "F1 flag everything": flag_everything_f1(row_a),
-                "Recall A": row_a["recall"], "Recall B": row_b["recall"],
-                "False alarms A": int(row_a["fp"]), "False alarms B": int(row_b["fp"]),
-                "Events caught A": f"{(ev_a['caught'] > 0).sum()} of {len(ev_a)}",
-                "Events caught B": f"{(ev_b['caught'] > 0).sum()} of {len(ev_b)}",
-                "Segments in events": f"{int(row_a['tp'] + row_a['fn'])} of "
-                                      f"{int(row_a['tp'] + row_a['fp'] + row_a['fn'] + row_a['tn'])}",
-            })
-        st.dataframe(pd.DataFrame(overview), hide_index=True, width="stretch",
-                     column_config={c: st.column_config.NumberColumn(format="%.2f")
-                                    for c in ("F1 A · LSTM", "F1 B · TCN", "F1 flag everything",
-                                              "Recall A", "Recall B")})
-        st.caption("All annotated events count. Where most of a run lies inside annotated events, "
-                   "flagging everything already scores a high F1, so compare each model with that "
-                   "column, not with 1.")
+
+OVERVIEW_FORMAT = {c: st.column_config.NumberColumn(format="%.2f")
+                   for c in ("F1 A · LSTM", "F1 B · TCN", "F1 flag everything", "Recall A", "Recall B")}
