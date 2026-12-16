@@ -15,6 +15,7 @@ GLOW = "#3a2a1c"        # fill of a selected one
 
 MODEL_A = "#9b87f5"     # Task 2, Model A (LSTM): its detections and forecasts
 MODEL_B = "#26b5a0"     # Task 2, Model B (TCN)
+MODEL_C = "#e86aa6"     # Task 2, Model C (Transformer), the extra comparison
 
 CHART_HEIGHT = 380      # every chart unless it has a reason to differ
 

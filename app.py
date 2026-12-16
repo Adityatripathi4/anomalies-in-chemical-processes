@@ -60,10 +60,12 @@ st.html("""
        border-radius: 0.5rem; padding: 0.28rem 0.6rem 0.3rem 0.6rem; }
 .kpi .l { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.62;
           white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.kpi .v { font-size: 1.22rem; font-weight: 650; line-height: 1.3; white-space: nowrap; }
+.kpi .v { font-size: 1.15rem; font-weight: 650; line-height: 1.3; white-space: nowrap; overflow: hidden;
+          text-overflow: ellipsis; }
 .kpi .s { font-size: 0.68rem; opacity: 0.62; white-space: nowrap; overflow: hidden;
           text-overflow: ellipsis; }
-.chip-a { color: #9b87f5; } .chip-b { color: #26b5a0; } .chip-o { color: #f08030; }
+.chip-a { color: #9b87f5; } .chip-b { color: #26b5a0; } .chip-c { color: #e86aa6; }
+.chip-o { color: #f08030; }
 </style>
 """)
 
@@ -180,7 +182,7 @@ def seconds(value):
 
 bar = st.columns([2.45, 0.75, 1.85, 1.75, 1.75, 0.8], gap="small", vertical_alignment="center")
 bar[0].html('<div class="app-title">Catching anomalies in a distillation column</div>'
-            '<div class="app-sub">Task 1: how the sensors react · Task 2: LSTM vs TCN detections</div>')
+            '<div class="app-sub">Task 1: how the sensors react · Task 2: three forecasters detect</div>')
 op = bar[1].selectbox("Operating point", OPS, key="op", label_visibility="collapsed")
 
 # a new operating point starts from a clean selection
@@ -218,8 +220,10 @@ with bar[4]:
     else:
         st.html('<div class="card-note">All annotated events here are confirmed.</div>')
 
-flagged_any = detections["Model A"]["detected"] | detections["Model B"]["detected"]
-flag_counts = pd.Series({s: int((detections["Model A"][s + "_flag"] | detections["Model B"][s + "_flag"]).sum())
+models = res["models"]
+flagged_any = pd.Series(np.logical_or.reduce([detections[m]["detected"].to_numpy() for m in models]),
+                        index=detections["Model A"].index)
+flag_counts = pd.Series({s: int(np.logical_or.reduce([detections[m][s + "_flag"] for m in models]).sum())
                          for s in SENSORS})
 if st.session_state.get("sensor") not in SENSORS:
     st.session_state["sensor"] = flag_counts.idxmax()
@@ -264,14 +268,23 @@ open_dialog = st.session_state.pop("dialog_request", None)
 # ------------------------------------------------------------------ the headline numbers
 
 rows, summaries = det.numbers(res, truth_label)
-caught = {m: int((summaries[m]["caught"] > 0).sum()) for m in det.MODELS}
-delay = {m: summaries[m].loc[summaries[m]["caught"] > 0, "delay_s"].median() for m in det.MODELS}
+caught = {m: int((summaries[m]["caught"] > 0).sum()) for m in models}
+delay = {m: summaries[m].loc[summaries[m]["caught"] > 0, "delay_s"].median() for m in models}
 scorable = len(summaries["Model A"])
 normal_segments = int(rows["Model A"]["fp"] + rows["Model A"]["tn"])
 spans_all = det.event_spans(truth_all)
 unconfirmed = int((~spans_all["confirmed"]).sum())
-a, b = rows["Model A"], rows["Model B"]
+CHIP = {"Model A": "chip-a", "Model B": "chip-b", "Model C": "chip-c"}
+letters = " · ".join(m[-1] for m in models)
 
+
+def per_model(values, unit=""):
+    """One number per model, each in its model's colour."""
+    return " · ".join(f'<span class="{CHIP[m]}">{values[m]}</span>' for m in models) + unit
+
+
+SEGMENT_TIP = ("Segment scores: a 30 s segment counts as anomalous when its last reading falls inside an "
+               "annotated event. P is precision, R recall.")
 st.html('<div class="kpis">' + "".join([
     tile("Annotated events", str(len(spans)),
          f"{len(truth)} intervals · " + (f"{unconfirmed} unconfirmed" if unconfirmed else "all confirmed"),
@@ -280,30 +293,24 @@ st.html('<div class="kpis">' + "".join([
          f"strongest {task1['worst_sensor']} · {task1['worst_value']:.0f} sd",
          "Task 1: sensors that moved more than 2 standard deviations (of the normal run) during "
          "at least one confirmed anomaly."),
-    tile("F1 · Model A · LSTM", f'<span class="chip-a">{a["f1"]:.2f}</span>',
-         f"precision {a['precision']:.2f} · recall {a['recall']:.2f}",
-         "Segment scores: a 30 s segment counts as anomalous when its last reading falls inside an "
-         "annotated event."),
-    tile("F1 · Model B · TCN", f'<span class="chip-b">{b["f1"]:.2f}</span>',
-         f"precision {b['precision']:.2f} · recall {b['recall']:.2f}",
-         "Segment scores: a 30 s segment counts as anomalous when its last reading falls inside an "
-         "annotated event."),
-    tile("F1 baselines", f"{det.flag_everything_f1(a):.2f}",
+    *[tile(f"F1 · {m[-1]} · {det.MODELS[m]}", f'<span class="{CHIP[m]}">{rows[m]["f1"]:.2f}</span>',
+           f"P {rows[m]['precision']:.2f} · R {rows[m]['recall']:.2f}", SEGMENT_TIP
+           + (" Model C, a Transformer, is an extra comparison next to the two required models."
+              if m == "Model C" else ""))
+      for m in models],
+    tile("F1 baselines", f"{det.flag_everything_f1(rows['Model A']):.2f}",
          f"flag all · persistence {rows['Persistence']['f1']:.2f}",
          "Flagging every segment scores this F1 without any model; compare the models with it, "
          "not with 1. Persistence is the same pipeline with a forecast that repeats the last reading."),
-    tile("Events caught",
-         f'<span class="chip-a">A {caught["Model A"]}</span> · <span class="chip-b">B {caught["Model B"]}</span>',
+    tile("Events caught · " + letters, per_model(caught),
          f"of {scorable} scorable events",
          "An event counts as caught when a flagged segment ends inside any of its intervals."),
-    tile("First detection",
-         f'<span class="chip-a">{seconds(delay["Model A"])}</span> · '
-         f'<span class="chip-b">{seconds(delay["Model B"])}</span>',
-         "median delay from event start",
+    tile("First flag · " + letters,
+         per_model({m: "-" if pd.isna(delay[m]) else int(delay[m]) for m in models}, " s"),
+         "median delay after event start",
          "Time from the start of an event to the model's first flag inside it, median over the "
          "caught events. Segments end every 30 s."),
-    tile("False alarms",
-         f'<span class="chip-a">A {int(a["fp"])}</span> · <span class="chip-b">B {int(b["fp"])}</span>',
+    tile("False alarms · " + letters, per_model({m: int(rows[m]["fp"]) for m in models}),
          f"of {normal_segments} normal segments",
          "Flagged segments that end outside every annotated event. Some sit just after an event, "
          "while the process is still settling."),
@@ -358,7 +365,7 @@ with why:
             options = sorted(set(options) | {chosen})
         chosen = st.selectbox("Segment", options, key="det_segment", label_visibility="collapsed",
                               format_func=lambda i: det.describe_segment(detections, i, truth))
-        segment_rows = {m: detections[m].loc[chosen] for m in det.MODELS}
+        segment_rows = {m: detections[m].loc[chosen] for m in models}
         segment = segment_rows["Model A"]
         containing = det.containing_events(truth_all, segment)
         if len(containing):
@@ -369,7 +376,7 @@ with why:
                     f'Inside {html.escape(names)}</div>')
         else:
             st.html('<div class="status">○ Ends outside every annotated event: a potential false alarm.</div>')
-        st.plotly_chart(det.evidence_figure(segment_rows, height=WHY_H, compact=True, top=6),
+        st.plotly_chart(det.evidence_figure(segment_rows, height=WHY_H, compact=True, top=5),
                         width="stretch", config={"displayModeBar": False})
 
 ratios = det.score_ratios(segment_rows)
@@ -397,7 +404,7 @@ with cards[0]:
 with cards[1]:
     with st.container(border=True, key="card_alarms"):
         if card_head("Sensors raising alarms",
-                     '<span class="chip-a">■ A</span> <span class="chip-b">■ B</span> · '
+                     '<span class="chip-a">■ A</span> <span class="chip-b">■ B</span> <span class="chip-c">■ C</span> · '
                      'hatched = outside', "alarms"):
             open_dialog = "alarms"
         st.plotly_chart(det.alarms_figure(detections, truth_column, height=CARD_H, compact=True),
@@ -429,8 +436,9 @@ with cards[3]:
 
 @st.dialog("Detection timeline", width="large")
 def timeline_dialog():
-    st.caption("Model A (an LSTM) and Model B (a TCN) forecast the next 30 s of all 11 sensors from the "
-               "previous 180 s; each was trained on the normal run of this operating point only. A 30 s "
+    st.caption("Model A (an LSTM), Model B (a TCN) and Model C (a Transformer, an extra comparison) forecast "
+               "the next 30 s of all 11 sensors from the previous 180 s; each was trained on the normal run of "
+               "this operating point only, with the same inputs and tuning. A 30 s "
                "segment is flagged when any sensor's mean absolute forecast error is above that "
                "sensor's threshold, the 99.9th percentile of the errors on the normal test windows. "
                "Each dot is a flagged segment at its last reading: filled inside an annotated event, "
@@ -461,7 +469,7 @@ def why_dialog():
                           format_func=lambda i: det.describe_segment(detections, i, truth))
     if picked != chosen:
         st.session_state["det_segment_pending"] = picked
-    rows_here = {m: detections[m].loc[picked] for m in det.MODELS}
+    rows_here = {m: detections[m].loc[picked] for m in models}
     here = rows_here["Model A"]
     inside = det.containing_events(truth_all, here)
     if len(inside):
@@ -609,7 +617,8 @@ def overview_dialog():
 @st.dialog("How to read this page", width="large")
 def help_dialog():
     st.markdown("""
-**Task 2, top and middle.** Model A (an LSTM) and Model B (a TCN) look at the last 180 s of all
+**Task 2, top and middle.** Model A (an LSTM) and Model B (a TCN), the two required models, and
+Model C (a Transformer, added as an extra comparison) look at the last 180 s of all
 11 sensors and forecast the next 30 s. When any sensor's forecast error is larger than anything
 seen on normal data (its 99.9th percentile), that 30 s segment is flagged.
 
