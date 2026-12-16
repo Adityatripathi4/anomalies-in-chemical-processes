@@ -1,0 +1,6 @@
+OP31: 423 training, 107 normal test, 416 anomalous test windows
+OP31: Model C (Transformer) {'hidden': 64, 'use_level': True, 'pool': 10, 'epochs': 20}, CV score 0.808
+  model   ground_truth  precision  recall    f1  tp  fp  fn  tn  fp_within_10_min_after_event
+Model C  all annotated      0.392   0.839 0.534  47  73   9 287                             3
+Model C confirmed only      0.392   0.839 0.534  47  73   9 287                             3
+OP31: done in 4.5 min, saved to results/task2/OP31/transformer/

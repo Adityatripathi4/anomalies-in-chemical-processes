@@ -1,0 +1,6 @@
+OP22: 142 training, 36 normal test, 290 anomalous test windows
+OP22: Model C (Transformer) {'hidden': 64, 'use_level': True, 'pool': 10, 'epochs': 40}, CV score 0.865
+  model   ground_truth  precision  recall    f1  tp  fp  fn  tn  fp_within_10_min_after_event
+Model C  all annotated        1.0   0.914 0.955 265   0  25   0                             0
+Model C confirmed only        1.0   0.914 0.955 265   0  25   0                             0
+OP22: done in 1.6 min, saved to results/task2/OP22/transformer/

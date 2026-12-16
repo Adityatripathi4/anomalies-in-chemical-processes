@@ -1,0 +1,10 @@
+{
+  "op": "OP17",
+  "seed": 0,
+  "model_c": {
+    "hidden": 64,
+    "use_level": false,
+    "pool": 10,
+    "epochs": 30
+  }
+}

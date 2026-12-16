@@ -1,0 +1,6 @@
+OP17: 60 training, 15 normal test, 344 anomalous test windows
+OP17: Model C (Transformer) {'hidden': 64, 'use_level': False, 'pool': 10, 'epochs': 30}, CV score 1.015
+  model   ground_truth  precision  recall    f1  tp  fp  fn  tn  fp_within_10_min_after_event
+Model C  all annotated      0.532   0.984 0.691 181 159   3   1                           159
+Model C confirmed only      0.532   0.984 0.691 181 159   3   1                           159
+OP17: done in 0.7 min, saved to results/task2/OP17/transformer/

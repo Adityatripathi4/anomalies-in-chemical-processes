@@ -1,0 +1,3 @@
+model,ground_truth,precision,recall,f1,tp,fp,fn,tn,fp_within_10_min_after_event
+Model C,all annotated,1.0,0.9137931034482759,0.9549549549549551,265,0,25,0,0
+Model C,confirmed only,1.0,0.9137931034482759,0.9549549549549551,265,0,25,0,0

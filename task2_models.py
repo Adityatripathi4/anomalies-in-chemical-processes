@@ -9,6 +9,8 @@
 #
 # Model A  LSTMForecaster  a recurrent network that reads the history step by step
 # Model B  TCNForecaster   a temporal convolutional network over the same history
+# Model C  TransformerForecaster  self-attention over the same history; tried
+#          after A and B, run by task2_transformer.py
 #
 # RidgeForecaster and GRUForecaster are the first pair that was tried for
 # OP31. They are kept for comparison and are not used by task2_run.py.
@@ -265,3 +267,40 @@ class GRUForecaster(_NeuralForecaster):
 
     def _build(self, n_inputs, n_sensors):
         return _RecurrentNet("gru", n_inputs, n_sensors, self.hidden, self.layers, self.dropout)
+
+
+class _TransformerNet(nn.Module):
+    """Self-attention over the pooled history. Each step is projected to
+    d_model numbers and a learned position embedding is added, so the
+    network knows the order of the steps. The encoder lets every step look at
+    every other one, and the last step's output feeds a linear head."""
+
+    def __init__(self, n_inputs, n_sensors, d_model, heads, layers, steps, dropout):
+        super().__init__()
+        self.embed = nn.Linear(n_inputs, d_model)
+        self.position = nn.Parameter(torch.randn(1, steps, d_model) * 0.02)
+        layer = nn.TransformerEncoderLayer(d_model, heads, dim_feedforward=2 * d_model, dropout=dropout,
+                                           batch_first=True, norm_first=True)
+        self.encoder = nn.TransformerEncoder(layer, layers, enable_nested_tensor=False)
+        self.norm = nn.LayerNorm(d_model)
+        self.head = nn.Linear(d_model, HORIZON * n_sensors)
+        self.n_sensors = n_sensors
+
+    def forward(self, inputs):  # inputs: (batch, time, features)
+        h = self.encoder(self.embed(inputs) + self.position)
+        return self.head(self.norm(h[:, -1])).view(-1, HORIZON, self.n_sensors)
+
+
+class TransformerForecaster(_NeuralForecaster):
+    """Model C. A small Transformer encoder (two layers, four attention
+    heads, `hidden` = d_model) over the same pooled history and inputs as
+    Models A and B, predicting the same 30 x 11 change from the last reading."""
+
+    def __init__(self, heads=4, layers=2, **settings):
+        super().__init__(**settings)
+        self.heads = heads
+        self.layers = layers
+
+    def _build(self, n_inputs, n_sensors):
+        return _TransformerNet(n_inputs, n_sensors, self.hidden, self.heads, self.layers,
+                               HISTORY // self.pool, self.dropout)

@@ -1,0 +1,5 @@
+event_id,confirmed,event_start,event_end,segments_in_event,segments_flagged,detected,first_detection,delay_s,first_sensors,model
+OP022TA001A004,True,10:24:34,12:52:49,290,265,True,10:28:03,209,"PY23, T712",Model C
+OP022TA001A001,True,11:27:55,11:31:50,8,7,True,11:28:33,38,"FT704, PDI702",Model C
+OP022TA001A002,True,12:15:34,12:22:51,14,14,True,12:16:03,29,"PDI702, T705, T712",Model C
+OP022TA001A003,True,12:38:51,12:46:06,15,14,True,12:39:03,12,"PDI701, PDI702, PY23",Model C

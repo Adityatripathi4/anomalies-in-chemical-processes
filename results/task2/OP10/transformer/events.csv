@@ -1,0 +1,2 @@
+event_id,confirmed,event_start,event_end,segments_in_event,segments_flagged,detected,first_detection,delay_s,first_sensors,model
+OP010TA001A001,True,16:20:44,16:37:56,34,9,True,16:22:10,86,"FYI702, PDI701",Model C

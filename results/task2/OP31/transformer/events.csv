@@ -1,0 +1,3 @@
+event_id,confirmed,event_start,event_end,segments_in_event,segments_flagged,detected,first_detection,delay_s,first_sensors,model
+OP031TA001A001,True,10:23:44,10:34:14,21,18,True,10:24:09,25,FYI702,Model C
+OP031TA001A002,True,11:12:01,11:29:10,35,29,True,11:12:09,8,FYI702,Model C
