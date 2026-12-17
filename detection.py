@@ -396,7 +396,7 @@ def events_table(res, truth, truth_label):
 
 
 EVENTS_NOTE = ("A · LSTM, B · TCN and C · Transformer: how many of the event's intervals the model flagged, its first "
-               "flag and how long after the event's first interval began. An interval is scorable when "
+               "flag, and how long after the start of the interval that flag falls in. An interval is scorable when "
                "at least one segment ends inside it; very short intervals and ones in the last seconds "
                "of the run are not. Segments end every 30 s, so the earliest possible flag comes up to "
                "30 s after an event begins.")

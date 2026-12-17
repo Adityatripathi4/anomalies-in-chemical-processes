@@ -306,10 +306,10 @@ st.html('<div class="kpis">' + "".join([
          f"of {scorable} scorable events",
          "An event counts as caught when a flagged segment ends inside any of its intervals."),
     tile("First flag · " + letters,
-         per_model({m: "-" if pd.isna(delay[m]) else int(delay[m]) for m in models}, " s"),
+         per_model({m: "-" if pd.isna(delay[m]) else f"{delay[m]:.0f}" for m in models}, " s"),
          "median delay after event start",
-         "Time from the start of an event to the model's first flag inside it, median over the "
-         "caught events. Segments end every 30 s."),
+         "For each caught event, the time from the start of the annotated interval to the model's first "
+         "flag inside it; median over the caught events. Segments end every 30 s."),
     tile("False alarms · " + letters, per_model({m: int(rows[m]["fp"]) for m in models}),
          f"of {normal_segments} normal segments",
          "Flagged segments that end outside every annotated event. Some sit just after an event, "
